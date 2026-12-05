@@ -42,6 +42,7 @@ interface ParticipanteDisponivel {
   matchPercentage: number;
   matchedSlots: number;
   totalSlotsRequired: number;
+  hasScheduleConflict: boolean;
   departamento?: string; // NOVO CAMPO PARA DEPARTAMENTO
 }
 
@@ -113,6 +114,37 @@ const parseDataISO = (value: string): Date | null => {
     timeZone: "Europe/Lisbon", day: "2-digit", month: "2-digit", year: "numeric",
   }));
 };
+
+const getWeeklyOccurrenceDates = (startDate: Date, endDate?: Date | null): string[] => {
+  const current = normalizarData(startDate);
+  const limit = endDate ? normalizarData(endDate) : null;
+  const dates = [formatDateToDDMMYYYY(current)];
+
+  if (!limit || limit < current) return dates;
+  while (true) {
+    current.setDate(current.getDate() + 7);
+    if (current > limit) break;
+    dates.push(formatDateToDDMMYYYY(current));
+  }
+  return dates;
+};
+
+const getMinutesFromTime = (value: string): number | null => {
+  const match = value.match(/^(\d{1,2}):(\d{2})$/);
+  if (!match) return null;
+
+  const hours = Number(match[1]);
+  const minutes = Number(match[2]);
+  if (hours > 24 || minutes > 59 || (hours === 24 && minutes !== 0)) return null;
+  return hours * 60 + minutes;
+};
+
+const timeRangesOverlap = (
+  startA: number,
+  endA: number,
+  startB: number,
+  endB: number
+): boolean => startA < endB && startB < endA;
 
 const expandirTurnosRecorrentes = (turnosOriginais: TurnoLocal[]): TurnoLocal[] => {
   const listaExpandida: TurnoLocal[] = [];
@@ -206,6 +238,52 @@ export default function Turnos(): JSX.Element {
     return found ? found.id : null;
   };
 
+  const getScheduleConflictIds = (
+    participantIstIds: string[],
+    dates: string[],
+    startTime: string,
+    endTime: string,
+    scheduledTurnos: TurnoLocal[] = turnos
+  ): string[] => {
+    const startMinutes = getMinutesFromTime(startTime);
+    const rawEndMinutes = getMinutesFromTime(endTime);
+    if (startMinutes === null || rawEndMinutes === null) return [];
+
+    const endMinutes = rawEndMinutes === 0 && startMinutes > 0 ? 24 * 60 : rawEndMinutes;
+    if (startMinutes >= endMinutes) return [];
+
+    const dateSet = new Set(dates);
+    return [...new Set(participantIstIds)].filter(istId => {
+      const recordId = getRecordId(istId);
+      if (!recordId) return false;
+
+      return scheduledTurnos.some(turno => {
+        if (
+          editingTurnoId &&
+          (turno.id === editingTurnoId || turno.id?.startsWith(`${editingTurnoId}_virtual_`))
+        ) {
+          return false;
+        }
+
+        if (!dateSet.has(turno.dataCompleta || turno.data)) return false;
+        if (
+          !turno.participantesIds.includes(recordId) &&
+          turno.responsavelId !== recordId
+        ) {
+          return false;
+        }
+
+        const existingStart = getMinutesFromTime(turno.horaInicio);
+        const rawExistingEnd = getMinutesFromTime(turno.horaFim);
+        if (existingStart === null || rawExistingEnd === null) return false;
+
+        const existingEnd =
+          rawExistingEnd === 0 && existingStart > 0 ? 24 * 60 : rawExistingEnd;
+        return timeRangesOverlap(startMinutes, endMinutes, existingStart, existingEnd);
+      });
+    });
+  };
+
   const getNomeParticipanteParaTabela = (id: string) => {
     const foundRec = airtableUsers.find(u => u.id === id);
     if (foundRec) return foundRec.nome;
@@ -278,6 +356,11 @@ export default function Turnos(): JSX.Element {
     return filtrados;
   }, [participantesDisponiveis, pesquisaParticipantes, filtroDepartamento]);
 
+  const participantesFiltradosDisponiveis = useMemo(
+    () => participantesFiltrados.filter(participante => !participante.hasScheduleConflict),
+    [participantesFiltrados]
+  );
+
   useEffect(() => {
     loadTurnos();
     loadEventos();
@@ -296,6 +379,11 @@ export default function Turnos(): JSX.Element {
     horaInicio,
     horaFim,
     airtableUsers,
+    turnos,
+    tipoTurno,
+    naoSeRepete,
+    dataLimiteRecorrencia,
+    editingTurnoId,
   ]);
 
   // NOVO USEEFFECT PARA EXTRAIR DEPARTAMENTOS ÚNICOS
@@ -392,17 +480,37 @@ export default function Turnos(): JSX.Element {
       requiredSlots = generateRequiredSlots(horaInicio, horaFim, dayToUse);
     }
 
+    const firstDateString = usarDataEspecifica
+      ? dataEspecifica
+      : diaSemana !== ""
+        ? getNextDateForWeekday(diaSemana as number)
+        : "";
+    const firstDate = parseDataDDMMYYYY(firstDateString);
+    const hasWeeklyRecurrence =
+      tipoTurno !== "Turno" && !(tipoTurno === "Reunião" && naoSeRepete);
+    const recurrenceEnd = hasWeeklyRecurrence ? parseDataISO(dataLimiteRecorrencia) : null;
+    const datesToCheck = firstDate
+      ? getWeeklyOccurrenceDates(firstDate, recurrenceEnd)
+      : [];
+
     const participantesProcessados = participantesCrabFit.map(pessoa => {
       const userAirtable = airtableUsers.find(u => u.istId?.toString() === pessoa.name);
       const realName = userAirtable ? userAirtable.nome : pessoa.name;
       const departamento = userAirtable?.department || "Sem Departamento"; // OBTER DEPARTAMENTO DO AIRTABLE
       const isCurrentUser = user?.istId?.toString() === pessoa.name;
       const displayName = isCurrentUser ? `${realName} (Eu)` : realName;
-      let matchPercentage =
+      const hasScheduleConflict =
+        requiredSlots.length > 0 &&
+        datesToCheck.length > 0 &&
+        getScheduleConflictIds([pessoa.name], datesToCheck, horaInicio, horaFim).length > 0;
+      const matchedSlots =
         requiredSlots.length > 0
-          ? (requiredSlots.filter(slot => pessoa.availability.includes(slot)).length /
-              requiredSlots.length) *
-            100
+          ? requiredSlots.filter(slot => pessoa.availability.includes(slot)).length
+          : 0;
+      const matchPercentage = hasScheduleConflict
+        ? 0
+        : requiredSlots.length > 0
+          ? (matchedSlots / requiredSlots.length) * 100
           : 100;
 
       return {
@@ -413,11 +521,9 @@ export default function Turnos(): JSX.Element {
         departamento, // NOVO CAMPO
         availability: pessoa.availability,
         matchPercentage,
-        matchedSlots:
-          requiredSlots.length > 0
-            ? requiredSlots.filter(slot => pessoa.availability.includes(slot)).length
-            : 0,
+        matchedSlots: hasScheduleConflict ? 0 : matchedSlots,
         totalSlotsRequired: requiredSlots.length,
+        hasScheduleConflict,
       };
     });
 
@@ -436,7 +542,8 @@ export default function Turnos(): JSX.Element {
 
   // FUNÇÃO ATUALIZADA PARA SELECIONAR TODOS OS FILTRADOS
   const handleSelecionarTodos = () => {
-    const idsVisiveis = participantesFiltrados.map(p => p.istId);
+    const idsVisiveis = participantesFiltradosDisponiveis.map(p => p.istId);
+    if (idsVisiveis.length === 0) return;
 
     // Verifica se todos os visíveis já estão selecionados
     const todosSelecionados = idsVisiveis.every(id => participantesSelecionadosIds.includes(id));
@@ -456,8 +563,9 @@ export default function Turnos(): JSX.Element {
   // NOVA FUNÇÃO PARA SELECIONAR TODOS DE UM DEPARTAMENTO
   const handleSelecionarPorDepartamento = (departamento: string) => {
     const participantesDoDepto = participantesDisponiveis
-      .filter(p => p.departamento === departamento)
+      .filter(p => p.departamento === departamento && !p.hasScheduleConflict)
       .map(p => p.istId);
+    if (participantesDoDepto.length === 0) return;
 
     const todosDoDeptoSelecionados = participantesDoDepto.every(id =>
       participantesSelecionadosIds.includes(id)
@@ -575,6 +683,42 @@ export default function Turnos(): JSX.Element {
         }
       }
 
+      let turnosAtualizados: TurnoLocal[];
+      try {
+        const turnosGuardados = await getTurnos();
+        turnosAtualizados = expandirTurnosRecorrentes(
+          turnosGuardados.map(turno => ({
+            ...turno,
+            diaSemana: getWeekDayFromDate(turno.data),
+            dataCompleta: turno.data,
+          }))
+        );
+      } catch (error) {
+        console.error("Erro ao verificar conflitos de horário:", error);
+        return alert("Não foi possível verificar a disponibilidade. Tente novamente.");
+      }
+
+      const datesToCheck = getWeeklyOccurrenceDates(
+        dataTurno,
+        temRecorrenciaSemanal ? dataLimite : null
+      );
+      const conflictingParticipantIds = getScheduleConflictIds(
+        [...participantesSelecionadosIds, responsavelSelecionadoId],
+        datesToCheck,
+        horaInicio,
+        horaFim,
+        turnosAtualizados
+      );
+      if (conflictingParticipantIds.length > 0) {
+        const conflictingNames = conflictingParticipantIds.map(
+          id =>
+            airtableUsers.find(participant => participant.istId?.toString() === id)?.nome || id
+        );
+        return alert(
+          `Não é possível criar esta marcação: ${conflictingNames.join(", ")} já têm outra marcação nesse horário.`
+        );
+      }
+
       const responsavelRecId = getRecordId(responsavelSelecionadoId);
       const participantesRecIds = participantesSelecionadosIds
         .map(id => getRecordId(id))
@@ -651,7 +795,18 @@ export default function Turnos(): JSX.Element {
   };
 
   // BADGE DE DISPONIBILIDADE
-  const renderAvailabilityBadge = (percentage: number, matched: number, total: number) => {
+  const renderAvailabilityBadge = (
+    percentage: number,
+    matched: number,
+    total: number,
+    hasScheduleConflict: boolean
+  ) => {
+    if (hasScheduleConflict)
+      return (
+        <span className="text-[10px] px-2 py-0.5 rounded-full font-bold uppercase bg-red-100 text-red-600 border border-red-200">
+          Ocupado
+        </span>
+      );
     if (total === 0) return null;
     if (percentage === 100)
       return (
@@ -975,11 +1130,12 @@ export default function Turnos(): JSX.Element {
                     <button
                       type="button"
                       onClick={handleSelecionarTodos}
+                      disabled={participantesFiltradosDisponiveis.length === 0}
                       className="text-xs text-blue-600 hover:text-blue-800 font-medium"
                     >
-                      {participantesFiltrados.every(p =>
+                      {participantesFiltradosDisponiveis.every(p =>
                         participantesSelecionadosIds.includes(p.istId)
-                      ) && participantesFiltrados.length > 0
+                      ) && participantesFiltradosDisponiveis.length > 0
                         ? "Desmarcar Visíveis"
                         : "Selecionar Visíveis"}
                     </button>
@@ -1013,10 +1169,21 @@ export default function Turnos(): JSX.Element {
                         <button
                           type="button"
                           onClick={() => handleSelecionarPorDepartamento(filtroDepartamento)}
+                          disabled={
+                            !participantesDisponiveis.some(
+                              p =>
+                                p.departamento === filtroDepartamento &&
+                                !p.hasScheduleConflict
+                            )
+                          }
                           className="text-xs bg-gray-100 hover:bg-gray-200 text-gray-700 rounded px-2 py-1 border transition"
                         >
                           {participantesDisponiveis
-                            .filter(p => p.departamento === filtroDepartamento)
+                            .filter(
+                              p =>
+                                p.departamento === filtroDepartamento &&
+                                !p.hasScheduleConflict
+                            )
                             .every(p => participantesSelecionadosIds.includes(p.istId))
                             ? `Desmarcar ${filtroDepartamento}`
                             : `Selecionar ${filtroDepartamento}`}
@@ -1043,8 +1210,12 @@ export default function Turnos(): JSX.Element {
                             <input
                               type="checkbox"
                               checked={participantesSelecionadosIds.includes(p.istId)}
+                              disabled={
+                                p.hasScheduleConflict &&
+                                !participantesSelecionadosIds.includes(p.istId)
+                              }
                               onChange={() => toggleParticipante(p.istId)}
-                              className="shrink-0"
+                              className="shrink-0 disabled:cursor-not-allowed"
                             />
                             <div className="min-w-0">
                               <span className="text-sm truncate block" title={p.nomeCompleto}>
@@ -1064,7 +1235,8 @@ export default function Turnos(): JSX.Element {
                             {renderAvailabilityBadge(
                               p.matchPercentage,
                               p.matchedSlots,
-                              p.totalSlotsRequired
+                              p.totalSlotsRequired,
+                              p.hasScheduleConflict
                             )}
                           </div>
                         </label>

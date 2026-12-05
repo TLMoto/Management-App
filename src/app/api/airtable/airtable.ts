@@ -403,7 +403,7 @@ export async function getTurnos(): Promise<TurnoAirtable[]> {
     });
   } catch (error) {
     console.error('Erro ao buscar turnos (Gestão):', error);
-    return [];
+    throw error;
   }
 }
 
