@@ -178,6 +178,7 @@ export default function Turnos(): JSX.Element {
   const [observacoes, setObservacoes] = useState("");
   const [responsavelSelecionadoId, setResponsavelSelecionadoId] = useState("");
   const [tipoTurno, setTipoTurno] = useState<"Turno" | "Worksession" | "Reunião">("Turno");
+  const [naoSeRepete, setNaoSeRepete] = useState(false);
   const [dataLimiteRecorrencia, setDataLimiteRecorrencia] = useState("");
 
   // Data states
@@ -485,6 +486,7 @@ export default function Turnos(): JSX.Element {
     setNomeTurno(turno.nome || "");
     setTipoTurno((turno.tipo as any) || "Turno");
     setDataLimiteRecorrencia(turno.dataLimiteRecorrencia || "");
+    setNaoSeRepete(turno.tipo === "Reunião" && !turno.dataLimiteRecorrencia);
 
     setUsarDataEspecifica(true);
     setDataEspecifica(turno.dataCompleta || "");
@@ -511,6 +513,8 @@ export default function Turnos(): JSX.Element {
         : diaSemana !== ""
           ? getNextDateForWeekday(diaSemana as number)
           : "";
+      const temRecorrenciaSemanal =
+        tipoTurno !== "Turno" && !(tipoTurno === "Reunião" && naoSeRepete);
 
       if (!nomeTurno.trim()) return alert("Por favor, dê um nome à marcação!");
       if (!dataFinal) return alert("Selecione uma data!");
@@ -521,7 +525,7 @@ export default function Turnos(): JSX.Element {
         !responsavelSelecionadoId
       )
         return alert("Preencha os campos obrigatórios!");
-      if (tipoTurno !== "Turno" && !dataLimiteRecorrencia)
+      if (temRecorrenciaSemanal && !dataLimiteRecorrencia)
         return alert("Defina até quando a marcação se repete!");
 
       if (horaInicio >= horaFim) {
@@ -539,7 +543,7 @@ export default function Turnos(): JSX.Element {
       }
 
       let dataLimite: Date | null = null;
-      if (tipoTurno !== "Turno") {
+      if (temRecorrenciaSemanal) {
         dataLimite = parseDataISO(dataLimiteRecorrencia);
         if (!dataLimite) {
           return alert("A data limite de recorrência é inválida.");
@@ -583,8 +587,8 @@ export default function Turnos(): JSX.Element {
       const turnoData: any = {
         nome: nomeTurno,
         tipo: tipoTurno,
-        isRecorrente: tipoTurno !== "Turno",
-        dataLimiteRecorrencia: tipoTurno !== "Turno" ? dataLimiteRecorrencia : undefined,
+        isRecurring: temRecorrenciaSemanal,
+        dataLimiteRecorrencia: temRecorrenciaSemanal ? dataLimiteRecorrencia : null,
         data: dataFinal,
         horaInicio,
         horaFim,
@@ -630,6 +634,7 @@ export default function Turnos(): JSX.Element {
 
     setNomeTurno("");
     setTipoTurno("Turno");
+    setNaoSeRepete(false);
     setDataLimiteRecorrencia("");
 
     setUsarDataEspecifica(false);
@@ -840,7 +845,11 @@ export default function Turnos(): JSX.Element {
                     {["Turno", "Worksession", "Reunião"].map(t => (
                       <button
                         key={t}
-                        onClick={() => setTipoTurno(t as any)}
+                        onClick={() => {
+                          const tipo = t as "Turno" | "Worksession" | "Reunião";
+                          setTipoTurno(tipo);
+                          if (tipo !== "Reunião") setNaoSeRepete(false);
+                        }}
                         className={`flex-1 py-2 rounded border text-sm transition ${tipoTurno === t ? "bg-blue-600 text-white border-blue-600" : "bg-white text-gray-700 hover:bg-gray-50"}`}
                       >
                         {t}
@@ -851,15 +860,32 @@ export default function Turnos(): JSX.Element {
 
                 {tipoTurno !== "Turno" && (
                   <div className="bg-blue-50 p-3 rounded-md border border-blue-100">
-                    <label className="block text-xs font-bold text-blue-700 mb-1 uppercase">
-                      Repetir semanalmente até: *
-                    </label>
-                    <input
-                      type="date"
-                      value={dataLimiteRecorrencia}
-                      onChange={e => setDataLimiteRecorrencia(e.target.value)}
-                      className="w-full p-2 border rounded text-black text-sm"
-                    />
+                    {tipoTurno === "Reunião" && (
+                      <label className="mb-2 flex items-center gap-2 text-sm font-medium text-blue-900">
+                        <input
+                          type="checkbox"
+                          checked={naoSeRepete}
+                          onChange={e => {
+                            setNaoSeRepete(e.target.checked);
+                            if (e.target.checked) setDataLimiteRecorrencia("");
+                          }}
+                        />
+                        Não se repete
+                      </label>
+                    )}
+                    {!(tipoTurno === "Reunião" && naoSeRepete) && (
+                      <>
+                        <label className="block text-xs font-bold text-blue-700 mb-1 uppercase">
+                          Repetir semanalmente até: *
+                        </label>
+                        <input
+                          type="date"
+                          value={dataLimiteRecorrencia}
+                          onChange={e => setDataLimiteRecorrencia(e.target.value)}
+                          className="w-full p-2 border rounded text-black text-sm"
+                        />
+                      </>
+                    )}
                   </div>
                 )}
 
