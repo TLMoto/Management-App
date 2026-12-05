@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import Navbar from "../components/Navbar";
+import FeedbackButton from "../components/FeedbackButton";
 import BackGroundLayout from "../components/BackGroundLayout";
 import { UserProvider } from "../components/UserProvider";
 import "./globals.css";
@@ -72,6 +73,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
             <BackGroundLayout>
               <Navbar />
               {children}
+              <FeedbackButton />
             </BackGroundLayout>
           </MemberProvider>
         </UserProvider>
