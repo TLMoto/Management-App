@@ -45,7 +45,7 @@ export interface TurnoAirtable {
   observacoes?: string;
   tipo?: 'Turno' | 'Worksession' | 'Reunião';
   isRecurring?: boolean;
-  dataLimiteRecorrencia?: string;
+  dataLimiteRecorrencia?: string | null;
 }
 
 // --- HELPERS ---
@@ -398,12 +398,12 @@ export async function getTurnos(): Promise<TurnoAirtable[]> {
         observacoes: (record.get('Observações') as string) || '',
         tipo: record.get('Tipo') as any,
         isRecurring: Boolean(record.get('Data Limite Recorrência')),
-        dataLimiteRecorrencia: record.get('Data Limite Recorrência') as string,
+        dataLimiteRecorrencia: record.get('Data Limite Recorrência') as string | null,
       };
     });
   } catch (error) {
     console.error('Erro ao buscar turnos (Gestão):', error);
-    return [];
+    throw error;
   }
 }
 
@@ -417,8 +417,11 @@ export async function criarTurno(payload: Omit<TurnoAirtable, 'id'>): Promise<st
       Participantes: payload.participantesIds,
       Observações: payload.observacoes || '',
       Tipo: payload.tipo,
-      'Data Limite Recorrência': payload.dataLimiteRecorrencia,
     };
+
+    if (payload.dataLimiteRecorrencia !== undefined) {
+      fields['Data Limite Recorrência'] = payload.dataLimiteRecorrencia;
+    }
 
     if (payload.responsavelId) fields['Responsável'] = [payload.responsavelId];
 
@@ -444,8 +447,11 @@ export async function editarTurno(
       Participantes: payload.participantesIds,
       Observações: payload.observacoes || '',
       Tipo: payload.tipo,
-      'Data Limite Recorrência': payload.dataLimiteRecorrencia,
     };
+
+    if (payload.dataLimiteRecorrencia !== undefined) {
+      fields['Data Limite Recorrência'] = payload.dataLimiteRecorrencia;
+    }
 
     if (payload.responsavelId) fields['Responsável'] = [payload.responsavelId];
 
